@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Recargas</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        function App() {
+            const [numeros, setNumeros] = useState(() => {
+                const saved = localStorage.getItem('recargas');
+                return saved ? JSON.parse(saved) : [];
+            });
+            const [filtro, setFiltro] = useState('todos');
+            const [operadora, setOperadora] = useState('todas');
+            const [mostrarForm, setMostrarForm] = useState(false);
+            
+            // Form
+            const [formSetor, setFormSetor] = useState('');
+            const [formOperadora, setFormOperadora] = useState('TIM');
+            const [formTelefone, setFormTelefone] = useState('');
+            const [formDatas, setFormDatas] = useState([]);
+
+            // Salvar no localStorage
+            useEffect(() => {
+                localStorage.setItem('recargas', JSON.stringify(numeros));
+            }, [numeros]);
+
+            // Calcular próxima recarga e dias
+            const getProximaRecarga = (datas) => {
+                const hoje = new Date();
+                hoje.setHours(0, 0, 0, 0);
+
+                const datasObj = datas.map(d => {
+                    const [dia, mes, ano] = d.split('/');
+                    const data = new Date(ano, mes - 1, dia);
+                    data.setHours(0, 0, 0, 0);
+                    return data;
+                }).sort((a, b) => a - b);
+
+                const proxima = datasObj.find(d => d >= hoje);
+                return proxima || datasObj[datasObj.length - 1];
+            };
+
+            const getDias = (datas) => {
+                const proxima = getProximaRecarga(datas);
+                const hoje = new Date();
+                hoje.setHours(0, 0, 0, 0);
+                return Math.ceil((proxima - hoje) / (1000 * 60 * 60 * 24));
+            };
+
+            const getStatus = (dias) => {
+                if (dias < 0) return 'vencido';
+                if (dias === 0) return 'hoje';
+                if (dias <= 7) return 'urgente';
+                if (dias <= 15) return 'atencao';
+                return 'ok';
+            };
+
+            // Recarregar número
+            const recarregar = (id) => {
+                const hoje = new Date();
+                const nova = new Date(hoje);
+                nova.setDate(nova.getDate() + 45);
+                const novaData = nova.toLocaleDateString('pt-BR');
+
+                setNumeros(prev => prev.map(n => 
+                    n.id === id 
+                        ? { ...n, datas: [...n.datas, novaData] }
+                        : n
+                ));
+            };
+
+            // Remover número
+            const remover = (id) => {
+                if (confirm('Remover este número?')) {
+                    setNumeros(prev => prev.filter(n => n.id !== id));
+                }
+            };
+
+            // Adicionar número
+            const adicionar = () => {
+                if (!formTelefone || formDatas.length === 0) return;
+
+                setNumeros(prev => [...prev, {
+                    id: Date.now(),
+                    setor: formSetor || 'Sem setor',
+                    operadora: formOperadora,
+                    telefone: formTelefone,
+                    datas: formDatas
+                }]);
+
+                setFormSetor('');
+                setFormTelefone('');
+                setFormDatas([]);
+                setMostrarForm(false);
+            };
+
+            // Importar CSV
+            const importar = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+
+                const reader = new FileReader();
+                reader.onload = (evt) => {
+                    const texto = evt.target.result;
+                    const linhas = texto.split('\n');
+                    const novos = [];
+
+                    for (let i = 1; i < linhas.length; i++) {
+                        const linha = linhas[i].trim();
+                        if (!linha) continue;
+
+                        const cols = linha.includes('\t') ? linha.split('\t') : linha.split(',');
+                        if (cols.length < 4) continue;
+
+                        const setor = cols[0]?.trim();
+                        const op = cols[1]?.trim();
+                        const tel = cols[2]?.trim();
+                        
+                        const datas = [];
+                        for (let j = 3; j < cols.length; j++) {
+                            const d = cols[j]?.trim();
+                            if (d && /^\d{2}\/\d{2}\/\d{4}$/.test(d)) {
+                                datas.push(d);
+                            }
+                        }
+
+                        if (tel && datas.length > 0) {
+                            novos.push({
+                                id: Date.now() + i,
+                                setor: setor || 'Sem setor',
+                                operadora: op || 'TIM',
+                                telefone: tel,
+                                datas: datas
+                            });
+                        }
+                    }
+
+                    setNumeros(prev => [...prev, ...novos]);
+                    alert(`${novos.length} números importados!`);
+                };
+                reader.readAsText(file);
+            };
+
+            // Filtrar
+            const filtrados = numeros.filter(n => {
+                const dias = getDias(n.datas);
+                const status = getStatus(dias);
+
+                if (operadora !== 'todas' && n.operadora !== operadora) return false;
+                
+                if (filtro === 'urgente') {
+                    return status === 'vencido' || status === 'hoje' || status === 'urgente';
+                }
+                if (filtro === 'proximos') {
+                    return dias >= 8 && dias <= 30;
+                }
+                if (filtro === 'ok') {
+                    return dias > 30;
+                }
+                return true;
+            });
+
+            // Stats
+            const stats = {
+                total: numeros.length,
+                vencidos: numeros.filter(n => getStatus(getDias(n.datas)) === 'vencido').length,
+                hoje: numeros.filter(n => getStatus(getDias(n.datas)) === 'hoje').length,
+                urgente: numeros.filter(n => getStatus(getDias(n.datas)) === 'urgente').length,
+                proximos: numeros.filter(n => {
+                    const d = getDias(n.datas);
+                    return d >= 8 && d <= 30;
+                }).length,
+                ok: numeros.filter(n => getDias(n.datas) > 30).length
+            };
+
+            const operadoras = ['todas', ...new Set(numeros.map(n => n.operadora))];
+
+            return (
+                <div className="min-h-screen bg-gray-100 p-6">
+                    <div className="max-w-7xl mx-auto">
+                        {/* Header */}
+                        <div className="bg-white rounded-lg shadow p-6 mb-6">
+                            <div className="flex justify-between items-center mb-4">
+                                <h1 className="text-3xl font-bold text-gray-800">Sistema de Recargas</h1>
+                                <div className="flex gap-2">
+                                    <label className="bg-green-600 text-white px-4 py-2 rounded cursor-pointer hover:bg-green-700">
+                                        📥 Importar CSV
+                                        <input type="file" accept=".csv,.txt" onChange={importar} className="hidden" />
+                                    </label>
+                                    <button onClick={() => setMostrarForm(!mostrarForm)} className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
+                                        ➕ Adicionar
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Stats */}
+                            <div className="grid grid-cols-6 gap-4">
+                                <div className="bg-blue-50 p-4 rounded">
+                                    <div className="text-2xl font-bold text-blue-600">{stats.total}</div>
+                                    <div className="text-sm text-gray-600">Total</div>
+                                </div>
+                                <div className="bg-red-50 p-4 rounded">
+                                    <div className="text-2xl font-bold text-red-600">{stats.vencidos}</div>
+                                    <div className="text-sm text-gray-600">Vencidos</div>
+                                </div>
+                                <div className="bg-orange-50 p-4 rounded">
+                                    <div className="text-2xl font-bold text-orange-600">{stats.hoje}</div>
+                                    <div className="text-sm text-gray-600">Hoje</div>
+                                </div>
+                                <div className="bg-yellow-50 p-4 rounded">
+                                    <div className="text-2xl font-bold text-yellow-600">{stats.urgente}</div>
+                                    <div className="text-sm text-gray-600">Urgente (≤7d)</div>
+                                </div>
+                                <div className="bg-indigo-50 p-4 rounded">
+                                    <div className="text-2xl font-bold text-indigo-600">{stats.proximos}</div>
+                                    <div className="text-sm text-gray-600">Próximos (8-30d)</div>
+                                </div>
+                                <div className="bg-green-50 p-4 rounded">
+                                    <div className="text-2xl font-bold text-green-600">{stats.ok}</div>
+                                    <div className="text-sm text-gray-600">Em dia (>30d)</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Form */}
+                        {mostrarForm && (
+                            <div className="bg-white rounded-lg shadow p-6 mb-6">
+                                <h2 className="text-xl font-bold mb-4">Adicionar Número</h2>
+                                <div className="grid grid-cols-3 gap-4 mb-4">
+                                    <input type="text" placeholder="Setor" value={formSetor} onChange={e => setFormSetor(e.target.value)} className="border rounded px-3 py-2" />
+                                    <select value={formOperadora} onChange={e => setFormOperadora(e.target.value)} className="border rounded px-3 py-2">
+                                        <option>TIM</option>
+                                        <option>CLARO</option>
+                                        <option>VIVO</option>
+                                    </select>
+                                    <input type="text" placeholder="Telefone" value={formTelefone} onChange={e => setFormTelefone(e.target.value)} className="border rounded px-3 py-2" />
+                                </div>
+                                <div className="mb-4">
+                                    <label className="block text-sm font-semibold text-gray-700 mb-2">Adicionar Datas de Recarga</label>
+                                    <div className="flex gap-2">
+                                        <input 
+                                            type="date" 
+                                            id="inputData"
+                                            className="border rounded px-3 py-2 flex-1"
+                                        />
+                                        <button 
+                                            onClick={() => {
+                                                const input = document.getElementById('inputData');
+                                                if (input.value) {
+                                                    const data = new Date(input.value + 'T12:00:00');
+                                                    const dataFormatada = data.toLocaleDateString('pt-BR');
+                                                    setFormDatas([...formDatas, dataFormatada]);
+                                                    input.value = '';
+                                                }
+                                            }}
+                                            className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700"
+                                        >
+                                            Adicionar Data
+                                        </button>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2 mt-2">
+                                        {formDatas.map((d, i) => (
+                                            <span key={i} className="bg-blue-100 px-3 py-1 rounded-full">
+                                                {d} 
+                                                <button 
+                                                    onClick={() => setFormDatas(formDatas.filter((_, idx) => idx !== i))} 
+                                                    className="ml-2 font-bold text-blue-700 hover:text-blue-900"
+                                                >
+                                                    ×
+                                                </button>
+                                            </span>
+                                        ))}
+                                    </div>
+                                </div>
+                                <div className="flex gap-2">
+                                    <button onClick={adicionar} className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">Adicionar</button>
+                                    <button onClick={() => setMostrarForm(false)} className="bg-gray-300 px-4 py-2 rounded hover:bg-gray-400">Cancelar</button>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Filtros */}
+                        <div className="bg-white rounded-lg shadow p-4 mb-6 flex justify-between">
+                            <div className="flex gap-2">
+                                <button onClick={() => setFiltro('todos')} className={`px-4 py-2 rounded ${filtro === 'todos' ? 'bg-blue-600 text-white' : 'bg-gray-200'}`}>
+                                    Todos ({stats.total})
+                                </button>
+                                <button onClick={() => setFiltro('urgente')} className={`px-4 py-2 rounded ${filtro === 'urgente' ? 'bg-red-600 text-white' : 'bg-gray-200'}`}>
+                                    Urgente ({stats.vencidos + stats.hoje + stats.urgente})
+                                </button>
+                                <button onClick={() => setFiltro('proximos')} className={`px-4 py-2 rounded ${filtro === 'proximos' ? 'bg-indigo-600 text-white' : 'bg-gray-200'}`}>
+                                    Próximos ({stats.proximos})
+                                </button>
+                                <button onClick={() => setFiltro('ok')} className={`px-4 py-2 rounded ${filtro === 'ok' ? 'bg-green-600 text-white' : 'bg-gray-200'}`}>
+                                    Em dia ({stats.ok})
+                                </button>
+                            </div>
+                            <select value={operadora} onChange={e => setOperadora(e.target.value)} className="border rounded px-3 py-2">
+                                {operadoras.map(op => <option key={op} value={op}>{op === 'todas' ? 'Todas Operadoras' : op}</option>)}
+                            </select>
+                        </div>
+
+                        {/* Lista */}
+                        <div className="space-y-4">
+                            {filtrados.length === 0 ? (
+                                <div className="bg-white rounded-lg shadow p-12 text-center">
+                                    <div className="text-gray-400 text-6xl mb-4">📱</div>
+                                    <h3 className="text-xl font-semibold text-gray-600">Nenhum número</h3>
+                                    <p className="text-gray-500">Importe sua planilha ou adicione manualmente</p>
+                                </div>
+                            ) : (
+                                filtrados.map(num => {
+                                    const dias = getDias(num.datas);
+                                    const status = getStatus(dias);
+                                    const proxima = getProximaRecarga(num.datas);
+
+                                    const cores = {
+                                        vencido: 'bg-red-50 border-l-4 border-red-500',
+                                        hoje: 'bg-orange-50 border-l-4 border-orange-500',
+                                        urgente: 'bg-yellow-50 border-l-4 border-yellow-500',
+                                        atencao: 'bg-blue-50 border-l-4 border-blue-500',
+                                        ok: 'bg-green-50 border-l-4 border-green-500'
+                                    };
+
+                                    const corTexto = {
+                                        vencido: 'text-red-700',
+                                        hoje: 'text-orange-700',
+                                        urgente: 'text-yellow-700',
+                                        atencao: 'text-blue-700',
+                                        ok: 'text-green-700'
+                                    };
+
+                                    return (
+                                        <div key={num.id} className={`${cores[status]} rounded-lg shadow p-6`}>
+                                            <div className="flex justify-between items-start">
+                                                <div>
+                                                    <div className="flex items-center gap-3 mb-2">
+                                                        <h3 className="text-2xl font-bold">{num.telefone}</h3>
+                                                        <span className="bg-blue-100 text-blue-800 px-3 py-1 rounded-full text-sm font-semibold">{num.operadora}</span>
+                                                    </div>
+                                                    <p className="text-gray-600">🏢 {num.setor}</p>
+                                                </div>
+
+                                                <div className="flex items-center gap-6">
+                                                    <div className="text-center">
+                                                        <div className="text-sm text-gray-600">Próxima</div>
+                                                        <div className="font-bold">{proxima.toLocaleDateString('pt-BR')}</div>
+                                                    </div>
+                                                    
+                                                    <div className="text-center">
+                                                        <div className={`text-4xl font-bold ${corTexto[status]}`}>
+                                                            {dias < 0 ? `+${Math.abs(dias)}` : dias}
+                                                        </div>
+                                                        <div className="text-sm text-gray-600">
+                                                            {dias < 0 ? 'atrasado' : dias === 0 ? 'HOJE!' : 'dias'}
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="flex flex-col gap-2">
+                                                        <button onClick={() => recarregar(num.id)} className="bg-blue-600 text-white px-6 py-3 rounded hover:bg-blue-700 font-semibold">
+                                                            ✓ Recarregar
+                                                        </button>
+                                                        <button onClick={() => remover(num.id)} className="bg-red-500 text-white px-6 py-2 rounded hover:bg-red-600 text-sm">
+                                                            🗑 Remover
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            {/* Datas */}
+                                            <div className="mt-4 pt-4 border-t">
+                                                <div className="text-sm font-semibold text-gray-700 mb-2">
+                                                    📅 Datas Programadas ({num.datas.length})
+                                                </div>
+                                                <div className="flex flex-wrap gap-2">
+                                                    {num.datas.map((d, i) => {
+                                                        const [dia, mes, ano] = d.split('/');
+                                                        const dataObj = new Date(ano, mes - 1, dia);
+                                                        const hoje = new Date();
+                                                        hoje.setHours(0, 0, 0, 0);
+                                                        dataObj.setHours(0, 0, 0, 0);
+
+                                                        const passou = dataObj < hoje;
+                                                        const ehHoje = dataObj.getTime() === hoje.getTime();
+
+                                                        return (
+                                                            <span key={i} className={`px-3 py-1 rounded-full text-sm ${
+                                                                passou ? 'bg-gray-200 text-gray-500 line-through' :
+                                                                ehHoje ? 'bg-orange-200 text-orange-800 font-bold' :
+                                                                'bg-blue-100 text-blue-700'
+                                                            }`}>
+                                                                {d} {ehHoje && '🔔'}
+                                                            </span>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    );
+                                })
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+</body>
+</html>
